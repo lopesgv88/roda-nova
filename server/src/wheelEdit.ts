@@ -94,6 +94,8 @@ export async function editWheelsOnly(
   prompt: string,
   wheels: WheelBox[] | undefined,
   onInfo?: (i: WheelEditInfo) => void,
+  /** Chamado quando a trava recusa um resultado da IA (para guardar e analisar). Falhar aqui nunca atrapalha o cliente. */
+  onReject?: (r: { reason: string; before: Buffer; after: Buffer }) => void,
 ): Promise<ImageData> {
   const full = async (reason: string) => {
     onInfo?.({ mode: "full", reason });
@@ -149,6 +151,13 @@ export async function editWheelsOnly(
   // A IA precisa devolver o MESMO enquadramento (só a roda muda). Se vier com outro formato ou o carro mudou
   // fora das rodas (roda menor, para-choque duplicado...), tenta de novo; se ainda vier torto, falha (o crédito volta).
   let lastReason = "";
+  const rejected = (after: Buffer) => {
+    try {
+      onReject?.({ reason: lastReason, before: cropBuf, after });
+    } catch {
+      /* guardar é só para análise */
+    }
+  };
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const edited = await provider.edit({ data: toSend, mime: "image/jpeg" }, prompt);
     const em = await sharp(edited.data).metadata();
@@ -158,9 +167,9 @@ export async function editWheelsOnly(
     // devolve o recorte editado ao tamanho original do recorte
     const patch = await sharp(edited.data).resize(width, height, { fit: "fill" }).removeAlpha().toBuffer();
     const drift = await driftScore(cropBuf, patch, alpha.data, alpha.info.width, alpha.info.height);
-    if (drift > DRIFT_MAX) { lastReason = `a IA alterou o carro fora da roda (diferença ${drift.toFixed(1)})`; continue; }
+    if (drift > DRIFT_MAX) { lastReason = `a IA alterou o carro fora da roda (diferença ${drift.toFixed(1)})`; rejected(edited.data); continue; }
     const shape = await structureScore(cropBuf, patch, alpha.data, alpha.info.width, alpha.info.height);
-    if (shape < STRUCT_MIN) { lastReason = `a IA deformou ou redimensionou a roda (forma ${shape.toFixed(2)})`; continue; }
+    if (shape < STRUCT_MIN) { lastReason = `a IA deformou ou redimensionou a roda (forma ${shape.toFixed(2)})`; rejected(edited.data); continue; }
 
     const patchRgba = await sharp(patch)
       .joinChannel(alpha.data, { raw: { width: alpha.info.width, height: alpha.info.height, channels: 1 } })
