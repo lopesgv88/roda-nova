@@ -4,7 +4,7 @@ import jwt from "@fastify/jwt";
 import multipart from "@fastify/multipart";
 import fstatic from "@fastify/static";
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -32,6 +32,19 @@ function sniffMime(b: Buffer): string | null {
   if (b.length > 7 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
   if (b.length > 11 && b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP") return "image/webp";
   return null; // HEIC e outros formatos não são aceitos pelos provedores
+}
+
+/** Guarda a imagem enviada e o resultado que a trava recusou, só para analisar o que a IA errou (as 150 mais recentes). */
+async function saveRejected(userId: number, r: { reason: string; before: Buffer; after: Buffer }): Promise<void> {
+  const id = `${userId}_rej_${Date.now()}_${randomUUID().slice(0, 6)}`;
+  await writeFile(path.join(config.uploadsDir, `${id}_antes.jpg`), r.before);
+  await writeFile(path.join(config.uploadsDir, `${id}_ia.${EXT[sniffMime(r.after) ?? ""] ?? "png"}`), r.after);
+  console.log(`[rejected] ${id} ${r.reason}`);
+  const all = readdirSync(config.uploadsDir)
+    .filter((f) => f.includes("_rej_"))
+    .map((f) => ({ f, t: statSync(path.join(config.uploadsDir, f)).mtimeMs }))
+    .sort((a, b) => a.t - b.t);
+  for (const x of all.slice(0, Math.max(0, all.length - 300))) rmSync(path.join(config.uploadsDir, x.f), { force: true });
 }
 
 function hash(pw: string): string {
@@ -276,6 +289,7 @@ export async function buildApp(opts: AppOptions = {}) {
       // pinta só a roda: recorta as rodas, a IA pinta, e cola de volta na foto original
       result = await editWheelsOnly(p, image, buildEditPrompt({ color, finish, details }), verdict.wheels, (i) =>
         console.log(`[wheel] modo=${i.mode}${i.reason ? ` (${i.reason})` : ""}${i.crop ? ` recorte=${i.crop.width}x${i.crop.height}` : ""}`),
+        (r) => void saveRejected(userId, r).catch((e) => console.error("[rejected]", e)),
       );
     } catch (e) {
       db.prepare("UPDATE users SET credits = credits + 1 WHERE id=?").run(userId);
