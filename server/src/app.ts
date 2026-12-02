@@ -117,6 +117,15 @@ export async function buildApp(opts: AppOptions = {}) {
   if (existsSync(path.join(webRoot, "index.html"))) {
     await app.register(fstatic, { root: webRoot, prefix: "/app/", decorateReply: false });
     app.get("/app", async (_req, reply) => reply.redirect("/app/"));
+    // As fontes dos ícones (Ionicons) ficam em node_modules, pasta que o Git ignora: não foram publicadas junto com o site
+    // e o menu aparecia sem ícones. Entrega a mesma versão (15.1.1) pelo CDN. Só vale o nome da família do arquivo.
+    app.get("/app/assets/__dev/app/node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/:file", async (req, reply) => {
+      const family = String((req.params as any).file).split(".")[0];
+      if (!/^[A-Za-z0-9_]{1,40}$/.test(family)) return reply.code(404).send({ error: "Not Found" });
+      return reply
+        .header("cache-control", "public, max-age=86400")
+        .redirect(`https://cdn.jsdelivr.net/npm/@expo/vector-icons@15.1.1/build/vendor/react-native-vector-icons/Fonts/${family}.ttf`);
+    });
     // o endereço curto (ex.: app.rodanovaapp.com) leva direto ao app
     app.get("/", async (_req, reply) => reply.redirect("/app/"));
     app.setNotFoundHandler(async (req, reply) => {
