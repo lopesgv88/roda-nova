@@ -145,10 +145,10 @@ export async function buildApp(opts: AppOptions = {}) {
   };
   const uid = (req: FastifyRequest) => (req.user as { id: number }).id;
 
-  /** Assinatura vencida volta para o plano grátis (os créditos que sobraram continuam). */
+  /** Assinatura vencida volta para o plano grátis e as rodas que sobraram são zeradas (para usar, paga o novo mês). */
   const expireSub = (id: number) =>
     db
-      .prepare("UPDATE users SET plan='free', subscription_until=NULL WHERE id=? AND plan!='free' AND subscription_until IS NOT NULL AND subscription_until < ?")
+      .prepare("UPDATE users SET plan='free', credits=0, subscription_until=NULL WHERE id=? AND plan!='free' AND subscription_until IS NOT NULL AND subscription_until < ?")
       .run(id, new Date().toISOString());
   const meOf = (id: number) => {
     expireSub(id);
@@ -400,7 +400,7 @@ export async function buildApp(opts: AppOptions = {}) {
         return reply.code(402).send({ error: "A assinatura ainda não está disponível. Em breve você poderá assinar por aqui.", code: "payment_unavailable" });
       }
       const until = new Date(Date.now() + 30 * 24 * 60 * 60_000).toISOString();
-      db.prepare("UPDATE users SET plan=?, credits = credits + ?, subscription_until=? WHERE id=?").run(plan.id, plan.credits, until, userId);
+      db.prepare("UPDATE users SET plan=?, credits = ?, subscription_until=? WHERE id=?").run(plan.id, plan.credits, until, userId);
     }
     return meOf(userId);
   });
@@ -438,17 +438,17 @@ export async function buildApp(opts: AppOptions = {}) {
 
     switch (String(ev.type)) {
       case "INITIAL_PURCHASE":
-      case "RENEWAL":
-      case "PRODUCT_CHANGE": {
+      case "RENEWAL": {
+        // Renovou: o saldo volta ao total do plano (o que sobrou não acumula). PRODUCT_CHANGE é só informativo.
         // Só libera créditos quando o produto é de um plano nosso e a assinatura ainda vale.
         if (plan && until && new Date(until) > new Date()) {
-          db.prepare("UPDATE users SET plan=?, credits = credits + ?, subscription_until=? WHERE id=?").run(plan.id, plan.credits, until, user.id);
+          db.prepare("UPDATE users SET plan=?, credits = ?, subscription_until=? WHERE id=?").run(plan.id, plan.credits, until, user.id);
         }
         break;
       }
       case "EXPIRATION": {
-        // Assinatura acabou: volta ao grátis (as rodas que sobraram continuam).
-        db.prepare("UPDATE users SET plan='free', subscription_until=NULL WHERE id=?").run(user.id);
+        // Assinatura acabou: volta ao grátis e zera as rodas (só se for o plano atual; o teste grátis não é afetado).
+        db.prepare("UPDATE users SET plan='free', credits=0, subscription_until=NULL WHERE id=? AND plan!='free' AND plan=COALESCE(?, plan)").run(user.id, plan?.id ?? null);
         break;
       }
       default:
@@ -547,7 +547,7 @@ export async function buildApp(opts: AppOptions = {}) {
           if (user && plan && plan.id !== "free" && Number(obj.amount_paid) > 0 && periodEnd > 0) {
             const until = new Date(periodEnd * 1000).toISOString();
             if (new Date(until) > new Date()) {
-              db.prepare("UPDATE users SET plan=?, credits = credits + ?, subscription_until=?, stripe_customer_id=COALESCE(?, stripe_customer_id) WHERE id=?").run(
+              db.prepare("UPDATE users SET plan=?, credits = ?, subscription_until=?, stripe_customer_id=COALESCE(?, stripe_customer_id) WHERE id=?").run(
                 plan.id, plan.credits, until, obj.customer ? String(obj.customer) : null, user.id,
               );
               handled = "creditos";
@@ -556,13 +556,13 @@ export async function buildApp(opts: AppOptions = {}) {
           break;
         }
         case "customer.subscription.deleted": {
-          // assinatura acabou: volta ao grátis (as rodas que sobraram continuam)
+          // assinatura acabou: volta ao grátis e zera as rodas
           const metaId = Number(obj.metadata?.userId);
           const byId = metaId > 0 ? (db.prepare("SELECT id FROM users WHERE id=?").get(metaId) as any) : undefined;
           const u2 = byId ?? (obj.customer ? (db.prepare("SELECT id FROM users WHERE stripe_customer_id=?").get(String(obj.customer)) as any) : undefined);
           userId = u2?.id ?? null;
           if (u2) {
-            db.prepare("UPDATE users SET plan='free', subscription_until=NULL WHERE id=?").run(u2.id);
+            db.prepare("UPDATE users SET plan='free', credits=0, subscription_until=NULL WHERE id=? AND plan!='free'").run(u2.id);
             handled = "cancelada";
           }
           break;
@@ -620,10 +620,10 @@ export async function buildApp(opts: AppOptions = {}) {
     try {
       if (user && plan && plan.id !== "free") {
         if (action === "grant") {
-          db.prepare("UPDATE users SET plan=?, credits = credits + ?, subscription_until=? WHERE id=?").run(plan.id, plan.credits, kiwifyValidUntil(body), user.id);
+          db.prepare("UPDATE users SET plan=?, credits = ?, subscription_until=? WHERE id=?").run(plan.id, plan.credits, kiwifyValidUntil(body), user.id);
           handled = "creditos";
         } else if (action === "revoke") {
-          db.prepare("UPDATE users SET plan='free', subscription_until=NULL WHERE id=?").run(user.id); // reembolso/chargeback: volta ao grátis
+          db.prepare("UPDATE users SET plan='free', credits=0, subscription_until=NULL WHERE id=? AND plan!='free'").run(user.id); // reembolso/chargeback: volta ao grátis sem rodas
           handled = "revogada";
         }
       } else handled = user ? "produto de outro plano" : "usuario desconhecido";
