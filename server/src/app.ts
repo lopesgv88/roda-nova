@@ -176,6 +176,26 @@ export async function buildApp(opts: AppOptions = {}) {
     return { email, password };
   };
 
+  // Contas com rodas grátis por endereço de rede (IP). Da seguinte em diante a conta é criada com zero rodas. 0 = sem limite.
+  const FREE_ACCOUNTS_PER_IP = Number(process.env.FREE_ACCOUNTS_PER_IP ?? 2);
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS signups (user_id INTEGER NOT NULL, ip_hash TEXT NOT NULL, free INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));" +
+      "CREATE INDEX IF NOT EXISTS idx_signups_ip ON signups(ip_hash)",
+  );
+  const limitFreeCredits = (userId: number, ip: string) => {
+    if (!rateOn || !(FREE_ACCOUNTS_PER_IP > 0)) return;
+    try {
+      const ipHash = createHash("sha256").update(`${config.jwtSecret}|${ip}`).digest("hex");
+      const { n } = db.prepare("SELECT COUNT(*) AS n FROM signups WHERE ip_hash=? AND free=1").get(ipHash) as { n: number };
+      const free = n < FREE_ACCOUNTS_PER_IP;
+      if (!free) db.prepare("UPDATE users SET credits=0 WHERE id=?").run(userId);
+      db.prepare("INSERT INTO signups (user_id, ip_hash, free) VALUES (?,?,?)").run(userId, ipHash, free ? 1 : 0);
+      console.log(`[signup] user=${userId} ip=${ipHash.slice(0, 10)} ${free ? "com rodas grátis" : "SEM rodas grátis"}`);
+    } catch (e) {
+      console.error("[signup]", e); // o limite nunca pode impedir o cadastro
+    }
+  };
+
   app.post("/auth/register", async (req, reply) => {
     const c = creds(req.body);
     if ("error" in c) return reply.code(400).send({ error: c.error });
@@ -186,6 +206,7 @@ export async function buildApp(opts: AppOptions = {}) {
         .prepare("INSERT INTO users(email,password_hash,terms_accepted_at,terms_version) VALUES(?,?,?,?)")
         .run(c.email, hash(c.password), new Date().toISOString(), TERMS_VERSION);
       const id = Number(r.lastInsertRowid);
+      limitFreeCredits(id, req.ip);
       return { token: app.jwt.sign({ id }), email: c.email };
     } catch {
       return reply.code(409).send({ error: "Esse e-mail já está cadastrado." });
