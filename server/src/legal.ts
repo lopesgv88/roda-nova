@@ -30,6 +30,7 @@ ${company}, CNPJ ${cnpj}. Contato e encarregado de dados: ${email}.
 • Dados da biblioteca: modelo, ano, cor da roda e observações que você digita.
 • Voz: quando você usa a busca por voz, o áudio é enviado para ser transformado em texto e não é guardado depois disso.
 • Uso e segurança: registros técnicos (data, hora, tipo de erro, endereço de rede) para manter o serviço seguro e funcionando.
+• Cadastro: guardamos um código gerado a partir do seu endereço de rede (IP), para limitar contas grátis repetidas.
 • Plano e créditos: seu plano e o saldo de imagens. Os pagamentos são processados pela Apple ou pela Google; não recebemos os dados do seu cartão.
 
 3. Para que usamos
