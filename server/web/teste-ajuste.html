@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Teste: ajustar diamantado</title>
+<style>
+body{margin:0 auto;max-width:560px;padding:16px;background:#0d0d10;color:#f4f4f5;font:16px system-ui,sans-serif}
+button,.btn{display:block;width:100%;box-sizing:border-box;padding:14px;margin-top:10px;border-radius:12px;border:1px solid #33333b;background:#17171c;color:#f4f4f5;font-size:16px;text-align:center;cursor:pointer}
+input[type=text]{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:1px solid #33333b;background:#17171c;color:#fff;font-size:16px}
+canvas{display:block;width:100%;height:auto;border-radius:12px;touch-action:manipulation}
+.hist{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.hist button{padding:0;margin:0;overflow:hidden}
+.hist img{display:block;width:100%;aspect-ratio:1;object-fit:cover}
+#msg{color:#ffb38a;min-height:1.4em}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h2>Teste: ajustar diamantado</h2>
+<p id="msg"></p>
+<div id="start">
+<p>Toque numa pintura diamantada que você já fez (gasta 1 roda):</p>
+<div id="hist" class="hist"></div>
+<p>Ou use uma foto nova (gasta 2 rodas). Cor:</p>
+<input id="cor" type="text" value="preto">
+<label class="btn">Escolher foto<input id="file" type="file" accept="image/*" hidden></label>
+</div>
+<div id="edit" hidden>
+<p><b>Toque onde o prata deve acabar.</b> Dali para o centro volta a ser pintado.</p>
+<canvas id="cv"></canvas>
+<button id="reset">Voltar ao diamantado completo</button>
+<button id="mark">O corte ficou torto? Marcar o centro da roda</button>
+<button id="back">Escolher outra</button>
+</div>
+<script>
+(function(){
+var $=function(id){return document.getElementById(id)};
+var token=null;
+try{token=JSON.parse(localStorage.getItem('wheelai.session')).token}catch(e){}
+var LISA='Pintura lisa na roda inteira, sem nenhuma parte diamantada, usinada ou prata';
+var A,P,W,H,cx,cy,rx,ry,hx,hy,t=0,marking=false,busy=false;
+var cv=$('cv'),ctx=cv.getContext('2d');
+function say(s){$('msg').textContent=s}
+function api(path,opt){
+  opt=opt||{};opt.headers={authorization:'Bearer '+token};
+  return fetch(path,opt).then(function(r){return r.json().catch(function(){return{}}).then(function(b){
+    if(!r.ok)throw new Error(r.status===401?'Sua sessão expirou. Entre no app e volte aqui.':(b.error||'Algo deu errado.'));return b})})
+}
+function img(src){return new Promise(function(ok,no){var i=new Image();i.onload=function(){ok(i)};i.onerror=function(){no(new Error('Não consegui abrir a imagem.'))};i.src=src})}
+function paint(blob,color,finish,details){
+  var f=new FormData();f.append('color',color);f.append('finish',finish);if(details)f.append('details',details);f.append('photo',blob,'car.jpg');
+  return api('/ai/wheel-paint',{method:'POST',body:f})
+}
+function blobOf(url){return fetch(url).then(function(r){if(!r.ok)throw new Error('A foto original não está mais disponível.');return r.blob()})}
+function open(afterSrc,plainSrc){
+  return Promise.all([img(afterSrc),img(plainSrc)]).then(function(x){
+    A=x[0];W=A.naturalWidth;H=A.naturalHeight;
+    P=document.createElement('canvas');P.width=W;P.height=H;
+    var p=P.getContext('2d');p.drawImage(x[1],0,0,W,H);
+    cv.width=W;cv.height=H;ctx.drawImage(A,0,0);
+    var da=ctx.getImageData(0,0,W,H).data,dp=p.getImageData(0,0,W,H).data;
+    var xs=new Array(W).fill(0),ys=new Array(H).fill(0),n=0,i,px,py;
+    for(py=0;py<H;py++)for(px=0;px<W;px++){i=(py*W+px)*4;
+      if(Math.abs(da[i]-dp[i])+Math.abs(da[i+1]-dp[i+1])+Math.abs(da[i+2]-dp[i+2])>90){xs[px]++;ys[py]++;n++}}
+    function cut(h,q){var s=0;for(var k=0;k<h.length;k++){s+=h[k];if(s>=n*q)return k}return h.length-1}
+    var x0=0,x1=W,y0=0,y1=H;
+    if(n>W*H*0.002){x0=cut(xs,0.005);x1=cut(xs,0.995);y0=cut(ys,0.005);y1=cut(ys,0.995)}
+    cx=(x0+x1)/2;cy=(y0+y1)/2;rx=(x1-x0)/2;ry=(y1-y0)/2;hx=cx;hy=cy;t=0;marking=false;
+    $('start').hidden=true;$('edit').hidden=false;say('');draw();
+  })
+}
+function draw(){
+  ctx.drawImage(A,0,0);
+  if(t<=0)return;
+  ctx.save();ctx.beginPath();ctx.ellipse(hx+(cx-hx)*t,hy+(cy-hy)*t,rx*t,ry*t,0,0,Math.PI*2);ctx.clip();ctx.drawImage(P,0,0);ctx.restore()
+}
+function radiusAt(px,py){
+  var lo=0.001,hi=1.5;
+  for(var k=0;k<30;k++){var m=(lo+hi)/2,a=(px-(hx+(cx-hx)*m))/(rx*m),b=(py-(hy+(cy-hy)*m))/(ry*m);if(a*a+b*b>1)lo=m;else hi=m}
+  return Math.min(hi,0.9)
+}
+cv.addEventListener('click',function(e){
+  var q=cv.getBoundingClientRect(),px=(e.clientX-q.left)*W/q.width,py=(e.clientY-q.top)*H/q.height;
+  if(marking){hx=px;hy=py;marking=false;t=0;say('Centro marcado. Agora toque onde o prata deve acabar.')}else{t=radiusAt(px,py);say('')}
+  draw()
+});
+$('reset').onclick=function(){t=0;draw()};
+$('mark').onclick=function(){marking=true;t=0;draw();say('Toque bem no meio da roda.')};
+$('back').onclick=function(){$('edit').hidden=true;$('start').hidden=false;say('')};
+function run(job){
+  if(busy)return;busy=true;
+  job().catch(function(e){say(e.message)}).then(function(){busy=false})
+}
+$('file').onchange=function(){
+  var f=this.files[0];this.value='';if(!f)return;
+  run(function(){
+    var cor=$('cor').value.trim()||'preto',a;
+    say('1 de 2: pintando com diamantado. Pode levar um minuto...');
+    return paint(f,cor,'Diamantado').then(function(r){a=r;say('2 de 2: pintando a versão lisa...');return blobOf(r.beforeUrl)})
+      .then(function(b){return paint(b,cor,'Brilhante',LISA)}).then(function(r){return open(a.afterUrl,r.afterUrl)})
+  })
+};
+if(!token){$('start').hidden=true;$('msg').innerHTML='Entre na sua conta em <a href="/app/" style="color:#f26522">app.rodanovaapp.com</a> e volte para esta página.'}
+else api('/history').then(function(list){
+  var d=list.filter(function(g){return /diamantad/i.test(g.finish||'')});
+  if(!d.length)$('hist').textContent='Nenhuma pintura diamantada nesta conta ainda.';
+  d.slice(0,9).forEach(function(g){
+    var b=document.createElement('button'),i=document.createElement('img');i.src=g.afterUrl;i.alt=g.color;b.appendChild(i);
+    b.onclick=function(){run(function(){
+      say('Pintando a versão lisa. Pode levar um minuto...');
+      return blobOf(g.beforeUrl).then(function(x){return paint(x,g.color,'Brilhante',LISA)}).then(function(r){return open(g.afterUrl,r.afterUrl)})
+    })};
+    $('hist').appendChild(b)
+  })
+}).catch(function(e){say(e.message)});
+window.__teste={open:open,state:function(){return{cx:cx,cy:cy,rx:rx,ry:ry,t:t}}};
+})();
+</script>
+</body>
+</html>
