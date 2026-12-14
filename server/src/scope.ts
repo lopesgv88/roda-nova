@@ -25,9 +25,13 @@ export async function checkScope(
 }
 
 export function buildEditPrompt(o: { color: string; finish?: string; details?: string }): string {
+  // Texto aprovado em teste: sem ele o "Diamantado" sai parecendo tinta prata.
+  const diamond = /diamantad/i.test(o.finish ?? "")
+    ? " Diamantado de verdade: alumínio usinado no torno, muito brilhante e espelhado, com riscos finos em círculos concêntricos, reflexos fortes e verniz brilhoso. As partes usinadas não podem parecer tinta prata. As partes não usinadas ficam pintadas na cor pedida, com brilho."
+    : "";
   return `Você é um especialista em personalização automotiva. Edite a foto fornecida pintando as RODAS (aros) do carro na cor "${o.color}"${
     o.finish ? ` com acabamento ${o.finish}` : ""
-  }.${o.details ? ` Detalhes pedidos pelo cliente: ${o.details}.` : ""}
+  }.${diamond}${o.details ? ` Detalhes pedidos pelo cliente: ${o.details}.` : ""}
 
 REGRAS OBRIGATÓRIAS:
 - Altere SOMENTE as rodas/aros visíveis (todas as rodas aparentes, de forma consistente). Não pinte pneus, pinças de freio, calotas de centro a menos que pedido, nem a carroceria.
