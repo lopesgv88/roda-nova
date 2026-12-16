@@ -16,8 +16,9 @@ export function BeforeAfter({ before, after, ratio = 4 / 3, rounded = true }: { 
 
   const pan = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
+      // só pega o toque quando o dedo anda de lado; para cima/baixo a tela rola normalmente
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 6 && Math.abs(g.dx) > Math.abs(g.dy),
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (e) => wRef.current && setX(clamp(e.nativeEvent.locationX / wRef.current)),
       onPanResponderMove: (e) => wRef.current && setX(clamp(e.nativeEvent.locationX / wRef.current)),
